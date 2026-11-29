@@ -40,13 +40,13 @@
 <div id="upd" class="hidden fixed inset-x-4 z-[70] max-w-md mx-auto" style="bottom:calc(env(safe-area-inset-bottom) + 6.5rem)"><div class="card hero p-3 flex items-center justify-between gap-3 text-sm"><span>✨ มีเวอร์ชันใหม่พร้อมใช้งาน</span><button id="updb" class="btn !py-1.5">อัปเดต</button></div></div>
 
 <script>
-const VER='3.2.0';
+const VER='3.2.1';
 const $=s=>document.querySelector(s), enc=new TextEncoder(), dec=new TextDecoder();
 const b64=u=>btoa(String.fromCharCode(...new Uint8Array(u))), ub=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
 const baht=n=>{const v=Number(n||0);return(v<0?'-':'')+'฿'+Math.abs(v).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})};
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 let S,K,SALT,MODE,PAGE='home',FORM=null,TXF=null,IMP=null,TXD={},FT='all',FB='all',timer,syncT,BUSY=false,CT=null;
-const DEF=()=>({banks:[],accts:[],txs:[],goal:{amt:0,mi:0},tax:{limit:20000},hide:false,autoLock:60,bp:'',sheets:{url:'',token:'',auto:false,live:true},lastBackup:null,open:{}});
+const DEF=()=>({banks:[],accts:[],txs:[],goal:{amt:0,mi:0},tax:{limit:20000},ret:{yrs:30,spend:0,inf:0,rate:0},hide:false,autoLock:60,bp:'',sheets:{url:'',token:'',auto:false,live:true},lastBackup:null,open:{}});
 
 async function dk(pw,salt,it=250000){const k=await crypto.subtle.importKey('raw',enc.encode(pw),'PBKDF2',false,['deriveKey']);
  return crypto.subtle.deriveKey({name:'PBKDF2',salt,iterations:it,hash:'SHA-256'},k,{name:'AES-GCM',length:256},false,['encrypt','decrypt'])}
@@ -363,14 +363,58 @@ function home(){const A=act(),y=CY();
  if(!A.length)return h+`<div class="card p-6 text-center"><div class="text-zinc-300">เริ่มต้นด้วยการเพิ่มบัญชีแรกของคุณ</div><button id="hg" class="btn w-full mt-4">ไปที่บัญชี</button></div>`;
  h+=negBanner()+`<div class="qa">${[['dep','⬇️','ฝาก'],['wdr','⬆️','ถอน'],['int','✨','ดอกเบี้ย'],['xfr','🔁','โอน']].map(([k,e,t])=>`<button data-q="${k}" class="card"><div class="qe">${e}</div><div class="qt">${t}</div></button>`).join('')}</div>
  `;
- h+=matCard()+goalCard()+interestCard(y)+bestCard();
+ h+=rtCard()+matCard()+goalCard()+interestCard(y)+bestCard();
  const rc=[...S.txs].sort((a,b)=>b.date.localeCompare(a.date)).slice(0,5);
  h+=`<div class="card p-4 mb-3"><div class="flex justify-between mb-2"><span class="text-yellow-300 font-bold text-sm">ธุรกรรมล่าสุด</span><button id="ha" class="text-xs text-yellow-200">ดูทั้งหมด</button></div>${rc.length?rc.map(t=>{const neg=t.type==='wdr'||t.type==='wht'||(t.type==='adj'&&t.amt<0),x=t.type==='xfer';
   return`<div class="flex justify-between items-center py-2 border-t border-zinc-800 text-sm"><div><div>${TY[t.type][1]} ${TY[t.type][0]}</div><div class="text-xs text-zinc-500">${t.date} · ${x?lab(t.acct)+' → '+lab(t.to):lab(t.acct)}</div></div><div class="amt font-semibold ${x?'text-yellow-300':neg?'text-rose-400':'text-emerald-400'}">${x?'':neg?'−':'+'}${baht(Math.abs(t.amt))}</div></div>`}).join(''):'<div class="text-zinc-500 text-sm">ยังไม่มีธุรกรรม</div>'}</div>`;
  return h}
+/* ---------- v3.2.1 วางแผนเงินใช้รายเดือนเมื่อหยุดทำงาน ---------- */
+const RTC=()=>Object.assign({yrs:30,spend:0,inf:0,rate:0},S.ret||{}),rtB0=v=>'฿'+Math.round(v).toLocaleString('en-US'),rtA=(v,c)=>`<span class="amt ${c||''}">${rtB0(v)}</span>`;
+const rtYM=n=>{const m=Math.round(n),y=Math.floor(m/12),r=m%12;return((y?y+' ปี ':'')+(r?r+' เดือน':'')).trim()||'0 เดือน'};
+/* เงินฝากสุทธิ = ยอดคงเหลือของบัญชีที่เปิดอยู่ (ภาษีที่จ่ายแล้วถูกหักในยอดนี้แล้ว)
+   อัตราสุทธิใช้กติกาเดียวกับ “ฝากที่ไหนคุ้มสุด”: ออมทรัพย์รวมทุกธนาคารเกินเกณฑ์ → หัก, ฝากประจำ/อื่น ๆ หักเสมอ */
+function rtModel(){const A=act(),r=taxRate(),lim=S.tax.limit,c=RTC(),f=flowOf(A.map(a=>a.id)),tot=A.reduce((x,a)=>x+bal(a),0);
+ let sv=0,ot=0,P=0,miss=0,adv=0;
+ A.forEach(a=>{const b=Math.max(0,bal(a));let rt=c.rate>0?c.rate:rate(a);if(rt==null&&+a.adv>0){rt=+a.adv;if(b>0)adv++}
+  if(rt==null){if(b>0)miss++;return}
+  P+=b;const g=b*rt/100;if(a.type==='sav')sv+=g;else ot+=g});
+ const over=lim>0&&sv>lim,gross=sv+ot,tx=((over?sv:0)+ot)*r/100,net=gross-tx;
+ return{tot,f,prin:r2(f.open+f.dep+f.wdr+f.adj+f.xf),int:f.int,wht:(-f.wht)||0,miss,adv,over,r,lim,c,
+  gr:P>0?gross/P*100:null,nr:P>0?net/P:null,hasSv:A.some(a=>a.type==='sav'),hasOt:A.some(a=>a.type!=='sav')}}
+function rtUpd(){const E=id=>$('#'+id);if(!E('rtN'))return;const m=rtModel(),c=m.c,yrs=Math.min(50,Math.max(5,+c.yrs||30));E('rtYl').textContent=yrs;
+ const hd=`<div class="amt text-3xl font-bold text-yellow-300 neon mt-2">${baht(m.tot)}</div><div class="text-xs text-zinc-400">เงินฝากสุทธิ หลังหักภาษีที่จ่ายแล้ว</div>
+  <div class="text-xs text-zinc-300 mt-2">เงินต้น ${rtA(m.prin)} + ดอกเบี้ยสะสม ${rtA(m.int,'text-emerald-400')} − ภาษีที่จ่ายแล้ว ${rtA(m.wht,'text-rose-400')}</div>`;
+ const clr=()=>['rtA','rtB','rtC'].forEach(i=>E(i).innerHTML='');
+ if(m.tot<=0){E('rtN').innerHTML=hd+'<div class="text-sm text-zinc-400 mt-2">ยังไม่มียอดเงินฝากให้คำนวณ</div>';clr();return}
+ if(m.nr==null){E('rtN').innerHTML=hd+'<div class="text-sm text-orange-300 mt-2">ยังไม่มีข้อมูลอัตราดอกเบี้ย (ต้องมีดอกเบี้ยเข้าแล้วอย่างน้อย '+RMIN+' วัน หรือกรอกอัตราที่ธนาคารประกาศ) — หรือใส่อัตราเองใน “ปรับสมมติฐาน”</div>';clr();return}
+ const inf=Math.max(0,+c.inf||0),P=m.tot,rn=m.nr,real=(1+rn)/(1+inf/100)-1,rm=Math.pow(1+real,1/12)-1,n=yrs*12,
+  gm=P*m.gr/1200,nm=P*rn/12,mI=P*Math.max(real,0)/12,res=nm-mI,
+  pmt=Math.abs(rm)<1e-12?P/n:P*rm/(1-Math.pow(1+rm,-n)),sp=Math.max(0,+c.spend||0),td=inf>0?' (มูลค่าเงินวันนี้)':'';
+ const tn=[];if(m.hasSv)tn.push(m.over?'ออมทรัพย์รวมทุกธนาคารคาดว่าเกินเกณฑ์ จึงหัก '+m.r+'%':'ออมทรัพย์ยังไม่เกินเกณฑ์ จึงไม่หักภาษี');if(m.hasOt)tn.push('ฝากประจำ/อื่น ๆ หัก '+m.r+'% เสมอ');
+ if(m.miss)tn.push(m.miss+' บัญชียังไม่มีอัตรา จึงไม่ถูกนับ');if(m.adv)tn.push(m.adv+' บัญชีใช้อัตราที่ธนาคารประกาศ');
+ E('rtN').innerHTML=hd+`<div class="text-xs text-zinc-300 mt-1">ผลตอบแทนเฉลี่ย ${pct(m.gr)} ก่อนภาษี → <b class="text-yellow-300">${pct(rn*100)}</b> หลังภาษี${c.rate>0?' (อัตรากำหนดเอง)':''}</div><div class="text-xs text-zinc-500 mt-1">${tn.join(' · ')}</div>`;
+ E('rtA').innerHTML=`<div class="border-t border-zinc-800 mt-3 pt-3 text-sm text-zinc-300">ใช้เฉพาะดอกเบี้ย เงินต้นไม่ลด${td}</div><div class="text-3xl font-bold text-emerald-400">${rtA(mI,'neon')} <span class="text-sm text-zinc-400 font-normal">/เดือน</span></div><div class="text-xs text-zinc-400">ดอกเบี้ยก่อนภาษี ${rtA(gm)} − ภาษี ${rtA(gm-nm)} = ${rtA(nm)}${real<=0&&inf>0?' · ผลตอบแทนสุทธิไม่ทันเงินเฟ้อ ใช้ดอกเบี้ยแล้วมูลค่าเงินต้นจะลดลง':res>0.5?' · กันไว้สู้เงินเฟ้อ '+rtA(res):''}</div>`;
+ E('rtB').innerHTML=`<div class="text-2xl font-bold text-yellow-300">${rtA(pmt)} <span class="text-sm text-zinc-400 font-normal">/เดือน${td}</span></div><div class="text-xs text-zinc-400">ใช้ครบ ${yrs} ปี (${n} เดือน) เงินต้นหมดพอดี · มากกว่าใช้ดอกเบี้ยอย่างเดียว ${rtA(pmt-mI)}</div>`;
+ if(sp>0){let h;
+  if(real>0&&mI>=sp-0.005)h=`<div class="text-emerald-400">✅ ดอกเบี้ยพอใช้ เงินต้นไม่หมด · เหลือใช้เพิ่มได้ ${rtA(mI-sp)}/เดือน</div>`;
+  else{const k=Math.abs(rm)<1e-12?P/sp:-Math.log(1-P*rm/sp)/Math.log(1+rm);
+   h=`<div class="text-rose-400">เงินจะอยู่ได้ประมาณ <b>${rtYM(k)}</b></div><div class="text-xs text-zinc-400">ขาดจากดอกเบี้ย ${rtA(Math.max(0,sp-mI))}/เดือน${real>0?' · ต้องมีเงินฝากประมาณ '+rtA(sp*12/real)+' จึงอยู่ด้วยดอกเบี้ยอย่างเดียวได้ (ขาดอีก '+rtA(sp*12/real-P)+')':''}</div>`}
+  E('rtC').innerHTML=h}else E('rtC').innerHTML='<div class="text-xs text-zinc-500">ใส่ค่าใช้จ่ายต่อเดือน เพื่อดูว่าเงินอยู่ได้นานแค่ไหน</div>'}
+let rtT;function rtSet(k,v){S.ret=Object.assign(RTC(),{[k]:v===''?0:+v});rtUpd();clearTimeout(rtT);rtT=setTimeout(()=>{if(S)save()},700)}
+function rtBind(){[['rtY','yrs'],['rtS','spend'],['rtR','rate'],['rtI','inf']].forEach(([id,k])=>{const e=$('#'+id);if(e)e.oninput=()=>rtSet(k,e.value)});rtUpd()}
+function rtCard(){const c=RTC(),v=x=>c[x]>0?c[x]:'';
+ return`<div class="card hero p-4 mb-3"><div class="text-yellow-300 font-bold text-sm">🏖️ ถ้าหยุดทำงาน มีเงินใช้เดือนละเท่าไหร่</div><div id="rtN"></div><div id="rtA"></div>
+ <div class="border-t border-zinc-800 mt-3 pt-3 text-sm text-zinc-300">ทยอยใช้เงินต้นให้หมดใน <b id="rtYl" class="text-yellow-300"></b> ปี</div><input id="rtY" type="range" min="5" max="50" step="1" value="${Math.min(50,Math.max(5,+c.yrs||30))}" style="padding:0;accent-color:#facc15"><div id="rtB"></div>
+ <div class="border-t border-zinc-800 mt-3 pt-3 text-sm text-zinc-300">ค่าใช้จ่ายที่ต้องการต่อเดือน (฿)</div><input id="rtS" type="number" inputmode="decimal" min="0" placeholder="เช่น 25000" value="${v('spend')}"><div id="rtC" class="text-sm mt-2"></div>
+ <details class="mt-3"><summary class="text-sm text-zinc-400">ปรับสมมติฐาน</summary>
+ <label class="block mt-2 text-xs text-zinc-400">อัตราผลตอบแทนก่อนภาษี (% ต่อปี) เว้นว่าง = ใช้อัตราจริงรายบัญชี<input id="rtR" type="number" step="0.01" inputmode="decimal" min="0" placeholder="อัตโนมัติ" value="${v('rate')}"></label>
+ <label class="block mt-2 text-xs text-zinc-400">เงินเฟ้อ (% ต่อปี) 0 = ไม่คิด · ถ้าใส่ ตัวเลขจะเป็นมูลค่าเงินวันนี้<input id="rtI" type="number" step="0.1" inputmode="decimal" min="0" placeholder="0" value="${v('inf')}"></label>
+ <div class="text-xs text-zinc-500 mt-2">อัตราภาษีและเกณฑ์ดอกเบี้ยใช้ค่าจาก ตั้งค่า > เงื่อนไขการเสียภาษี</div></details>
+ <div class="text-xs text-zinc-500 mt-3">ประมาณการจากยอดและอัตราปัจจุบัน สมมติว่าอัตราดอกเบี้ยคงที่ ไม่เพิ่มเงินฝาก และใช้อัตราสุทธิเฉลี่ยเท่าเดิมตลอด ไม่ใช่คำแนะนำทางการเงิน</div></div>`}
 function bindHome(){const g=q=>$(q);
  document.querySelectorAll('[data-q]').forEach(b=>b.onclick=()=>openTx(b.dataset.q));
  if(g('#hg'))g('#hg').onclick=()=>{PAGE='acc';render()};
+ rtBind();
  if(g('#ha'))g('#ha').onclick=()=>{PAGE='tx';TXF=null;render()}}
 function summary(){const A=S.accts,tot=act().reduce((x,a)=>x+bal(a),0),i=sumT('int',SY),w=sumT('wht',SY),lim=S.tax.limit;
  const ys=[...new Set([CY(),...S.txs.map(t=>t.date.slice(0,4))])].sort().reverse();
